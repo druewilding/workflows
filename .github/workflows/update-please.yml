@@ -1,0 +1,102 @@
+name: Update please
+
+# Updates npm dependencies, fixes what npm audit can fix, and opens a pull
+# request with the changes.
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        description: Versions to update to (latest, minor or patch)
+        default: minor
+      package-filter:
+        type: string
+        description: Which packages to update
+        default: "*"
+      node-version:
+        type: string
+        description: Node.js version, unless node-version-file is given
+        default: "24"
+      node-version-file:
+        type: string
+        description: A file that names the Node.js version, e.g. .node-version
+        default: ""
+    secrets:
+      UPDATE_PLEASE_TOKEN:
+        description: >-
+          A token that can push and open pull requests. GitHub's own token
+          would do, but pull requests opened with it don't run checks.
+        required: true
+
+jobs:
+  update-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # A scheduled run has no inputs, and an empty one would override the
+      # default, so fall back here
+      TARGET: ${{ inputs.target || 'minor' }}
+      PACKAGE_FILTER: ${{ inputs.package-filter || '*' }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version-file == '' && (inputs.node-version || '24') || '' }}
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: npm
+
+      - name: Install npm-check-updates
+        run: npm install -g npm-check-updates
+
+      - name: Update ${{ env.TARGET }} dependencies
+        run: ncu -t "$TARGET" -u --install always --filter "$PACKAGE_FILTER" --jsonUpgraded > npm-updates.json
+
+      - id: format-summary
+        name: Format update summary
+        run: |
+          updates=$(cat npm-updates.json)
+          PR_BODY=$(echo "$updates" | jq -r 'to_entries | map("\(.key) → \(.value)") | join("\n")')
+          count=$(echo "$updates" | jq length)
+          if [ "$count" -eq 1 ]; then
+            dep=$(echo "$updates" | jq -r 'keys[0]')
+            to=$(echo "$updates" | jq -r ".[\"$dep\"]")
+            PR_TITLE="chore: Update $dep to $to"
+          else
+            PR_TITLE="chore: Update dependencies"
+          fi
+
+          # Delete the npm-updates.json file so it doesn't get committed
+          rm npm-updates.json
+
+          {
+            echo "pr_body<<EOF"
+            echo "$PR_BODY"
+            echo "EOF"
+            echo "pr_title<<EOF"
+            echo "$PR_TITLE"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # Fix what can be fixed. Some development tools have advisories with no
+      # fixed version yet, which makes `npm audit fix` exit with an error, so
+      # only fail if something that gets published is vulnerable.
+      - name: Audit dependencies
+        run: |
+          force=""
+          if [ "$TARGET" = latest ]; then force="--force"; fi
+          npm audit fix $force || echo "::warning::Some development dependencies have vulnerabilities with no fix yet"
+          npm audit --omit=dev
+
+      - name: Create pull request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.UPDATE_PLEASE_TOKEN }}
+          commit-message: ${{ steps.format-summary.outputs.pr_title }}
+          title: ${{ steps.format-summary.outputs.pr_title }}
+          body: ${{ steps.format-summary.outputs.pr_body || 'No package updates were detected, but there may be audit changes.' }}
+          branch: update-please-${{ github.sha }}
+          labels: chore

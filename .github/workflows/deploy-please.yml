@@ -1,0 +1,95 @@
+name: Deploy please
+
+# Builds a release, or main, and puts it on GitHub Pages.
+#
+# It deploys the release that started it, the version given, or else the
+# latest release. Give main to deploy main as it is, without a release.
+#
+# The repo's github-pages environment must allow the release tags (a tag rule
+# for v*), and Settings → Pages → Source must be GitHub Actions.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        description: Release to deploy, or main (empty for the latest release)
+        default: ""
+      build:
+        type: string
+        description: >-
+          Commands that build the site into path, one per line. Empty for a
+          site that needs no build.
+        default: |
+          npm ci
+          npm run build
+      path:
+        type: string
+        description: The folder to put on Pages
+        default: dist
+      jekyll:
+        type: boolean
+        description: >-
+          Build with GitHub's own Jekyll build instead (Jekyll 3.10 and the
+          plugins GitHub Pages allows) into _site. build and path are then
+          not used.
+        default: false
+      node-version:
+        type: string
+        description: Node.js version for the build
+        default: "24"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - id: release
+        name: Choose what to deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.event.release.tag_name || inputs.version }}
+        run: |
+          tag="${VERSION:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}"
+          echo "Deploying $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+
+      - if: ${{ !inputs.jekyll && hashFiles('package-lock.json') != '' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+
+      - if: ${{ !inputs.jekyll && inputs.build != '' }}
+        name: Build
+        run: ${{ inputs.build }}
+
+      - if: ${{ inputs.jekyll }}
+        uses: actions/jekyll-build-pages@v1
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ inputs.jekyll && '_site' || inputs.path }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # One deployment at a time, and never cut one off halfway. The calling
+    # workflow mustn't use the same group, or the two wait for each other.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,44 @@
+name: Release please
+
+# Opens or updates the release pull request, with the next version and the
+# changelog. Merging that pull request runs it again, which makes the release.
+#
+# The calling repo decides when it runs. Called from a pull request event, it
+# only does anything for a merged release please pull request, so a repo can
+# run it on every closed pull request and let this sort them out.
+
+on:
+  workflow_call:
+    inputs:
+      config-file:
+        type: string
+        description: Where the release please settings are
+        default: .github/release-please-config.json
+      manifest-file:
+        type: string
+        description: Where the current version is kept
+        default: .github/.release-please-manifest.json
+    secrets:
+      RELEASE_PLEASE_TOKEN:
+        description: >-
+          A token that can push and open pull requests. GitHub's own token
+          would do, but releases and pull requests made with it don't start
+          other workflows, such as Deploy please.
+        required: true
+
+jobs:
+  release-please:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.merged &&
+      startsWith(github.event.pull_request.head.ref, 'release-please--'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: googleapis/release-please-action@v5
+        with:
+          config-file: ${{ inputs.config-file }}
+          manifest-file: ${{ inputs.manifest-file }}
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
