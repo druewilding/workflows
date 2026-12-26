@@ -30,10 +30,13 @@ on:
       jekyll:
         type: boolean
         description: >-
-          Build with GitHub's own Jekyll build instead (Jekyll 3.10 and the
-          plugins GitHub Pages allows) into _site. build and path are then
-          not used.
+          Build a Jekyll site instead, into _site, with the gems in the
+          repo's Gemfile.lock. build and path are then not used.
         default: false
+      ruby-version:
+        type: string
+        description: Ruby version for a Jekyll build
+        default: "3.3"
       node-version:
         type: string
         description: Node.js version for the build
@@ -70,7 +73,16 @@ jobs:
         run: ${{ inputs.build }}
 
       - if: ${{ inputs.jekyll }}
-        uses: actions/jekyll-build-pages@v1
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ inputs.ruby-version }}
+          bundler-cache: true
+
+      - if: ${{ inputs.jekyll }}
+        name: Build with Jekyll
+        env:
+          JEKYLL_ENV: production
+        run: bundle exec jekyll build
 
       - uses: actions/upload-pages-artifact@v5
         with:

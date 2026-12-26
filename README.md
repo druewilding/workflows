@@ -95,13 +95,15 @@ with:
     npm run build
 ```
 
-For a Jekyll site, use GitHub's own Jekyll build:
+For a Jekyll site, set `jekyll`. It builds with the gems in the repo's `Gemfile.lock`, so the live site uses the same Jekyll as you do locally:
 
 ```yaml
 with:
   version: ${{ inputs.version }}
   jekyll: true
 ```
+
+It uses the latest Ruby 3.3, or the version given by `ruby-version`.
 
 The shared workflow already keeps to one deployment at a time (the `pages` concurrency group). Don't add the same group to the calling workflow, or the two wait for each other forever.
 
